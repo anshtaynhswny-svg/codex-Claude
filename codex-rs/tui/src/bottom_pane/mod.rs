@@ -279,6 +279,7 @@ pub(crate) enum CancellationEvent {
 pub(crate) use chat_composer::ChatComposer;
 pub(crate) use chat_composer::ChatComposerConfig;
 pub(crate) use chat_composer::ClipboardPasteTarget;
+pub(crate) use chat_composer::CommandPrefixHandling;
 pub(crate) use chat_composer::ComposerDraftSnapshot;
 pub(crate) use chat_composer::DisconnectedCommandState;
 pub(crate) use chat_composer::InputResult;
@@ -511,6 +512,15 @@ impl BottomPane {
 
     pub(crate) fn enable_agents_navigation(&mut self) {
         self.composer.command_center_enabled = true;
+    }
+
+    pub(crate) fn set_dot_command_enabled(&mut self, enabled: bool) {
+        self.composer.dots_enabled = enabled;
+    }
+
+    pub(crate) fn enable_dot_images(&mut self) {
+        self.composer.dot_images = true;
+        self.composer.set_image_paste_enabled(/*enabled*/ true);
     }
 
     pub(crate) fn agents_navigation_key_available(&self) -> bool {
@@ -1264,15 +1274,15 @@ impl BottomPane {
         text_elements: Vec<TextElement>,
         local_image_paths: Vec<PathBuf>,
         mention_bindings: Vec<MentionBinding>,
-        shell_prefix: ShellPrefixHandling,
+        command_prefix: CommandPrefixHandling,
     ) {
         self.composer.edit_stored_draft(|composer| {
-            composer.set_text_content_with_shell_prefix(
+            composer.set_text_content_with_command_prefix(
                 text,
                 text_elements,
                 local_image_paths,
                 mention_bindings,
-                shell_prefix,
+                command_prefix,
             );
             composer.move_cursor_to_end();
         });
@@ -1336,6 +1346,10 @@ impl BottomPane {
     #[cfg(test)]
     pub(crate) fn composer_local_image_paths(&self) -> Vec<PathBuf> {
         self.composer.local_image_paths()
+    }
+
+    pub(crate) fn composer_text_revision(&self) -> u64 {
+        self.composer.text_revision()
     }
 
     pub(crate) fn composer_text_with_pending(&self) -> String {

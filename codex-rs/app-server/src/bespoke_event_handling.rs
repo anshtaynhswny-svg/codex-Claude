@@ -173,6 +173,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                 let turn = state.active_turn_metadata_snapshot().map(Turn::from);
                 turn.unwrap_or_else(|| Turn {
                     id: payload.turn_id.clone(),
+                    client_turn_id: payload.client_turn_id,
                     root_turn_id: payload.root_turn_id.clone(),
                     items: Vec::new(),
                     items_view: TurnItemsView::NotLoaded,
@@ -940,6 +941,9 @@ pub(crate) async fn apply_bespoke_event_handling(
             });
         }
         EventMsg::RequestPermissions(request) => {
+            let Some(reply) = conversation.permissions_reply(&request).await else {
+                return;
+            };
             let permission_guard = thread_watch_manager
                 .note_permission_requested(&conversation_id.to_string())
                 .await;
@@ -951,9 +955,9 @@ pub(crate) async fn apply_bespoke_event_handling(
             };
             let params = PermissionsRequestApprovalParams {
                 thread_id: conversation_id.to_string(),
-                turn_id: request.turn_id.clone(),
-                item_id: request.call_id.clone(),
-                environment_id: request.environment_id.clone(),
+                turn_id: request.turn_id,
+                item_id: request.call_id,
+                environment_id: request.environment_id,
                 started_at_ms: request.started_at_ms,
                 cwd: request_cwd,
                 reason: request.reason,
@@ -963,16 +967,14 @@ pub(crate) async fn apply_bespoke_event_handling(
                 .send_request(ServerRequestPayload::PermissionsRequestApproval(params))
                 .await;
             let pending_response = PendingRequestPermissionsResponse {
-                call_id: request.call_id,
-                conversation_id,
-                turn_id: request.turn_id,
+                reply,
                 pending_request_id,
                 outgoing,
                 receiver: rx,
                 request_permissions_guard: permission_guard,
             };
             tokio::spawn(async move {
-                on_request_permissions_response(pending_response, conversation, thread_state).await;
+                on_request_permissions_response(pending_response, thread_state).await;
             });
         }
         EventMsg::DynamicToolCallRequest(_)
@@ -1031,6 +1033,22 @@ pub(crate) async fn apply_bespoke_event_handling(
         EventMsg::TokenCount(token_count_event) => {
             handle_token_count_event(conversation_id, event_turn_id, token_count_event, &outgoing)
                 .await;
+        }
+        EventMsg::PermissionReplyError { message } => {
+            // Only a still-active requesting turn has a summary to mark unread.
+            handle_error_notification(
+                conversation_id,
+                &event_turn_id,
+                TurnError {
+                    message,
+                    misalignment: None,
+                    codex_error_info: None,
+                    additional_details: None,
+                },
+                &outgoing,
+                &thread_state,
+            )
+            .await;
         }
         EventMsg::Error(ev) => {
             thread_watch_manager
@@ -1184,6 +1202,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                     event_turn_id,
                     TurnCompletionMetadata {
                         status: TurnStatus::Interrupted,
+                        client_turn_id: aborted.client_turn_id,
                         root_turn_id: aborted.root_turn_id,
                         error: aborted.error.map(TurnError::from),
                         last_agent_message: None,
@@ -1353,6 +1372,7 @@ async fn handle_turn_plan_update(
 
 struct TurnCompletionMetadata {
     status: TurnStatus,
+    client_turn_id: Option<String>,
     root_turn_id: Option<String>,
     error: Option<TurnError>,
     last_agent_message: Option<ThreadItem>,
@@ -1375,6 +1395,7 @@ async fn emit_turn_completed_with_status(
         thread_id: conversation_id.to_string(),
         turn: Turn {
             id: event_turn_id,
+            client_turn_id: turn_completion_metadata.client_turn_id,
             root_turn_id: turn_completion_metadata.root_turn_id,
             items,
             items_view,
@@ -1547,6 +1568,7 @@ async fn handle_turn_complete(
         event_turn_id,
         TurnCompletionMetadata {
             status,
+            client_turn_id: turn_complete_event.client_turn_id,
             root_turn_id: turn_complete_event.root_turn_id,
             error,
             last_agent_message,
@@ -1573,6 +1595,7 @@ async fn handle_turn_interrupted(
         event_turn_id,
         TurnCompletionMetadata {
             status: TurnStatus::Interrupted,
+            client_turn_id: turn_aborted_event.client_turn_id,
             root_turn_id: turn_aborted_event.root_turn_id,
             error: turn_aborted_event.error.map(TurnError::from),
             last_agent_message: None,
@@ -1811,21 +1834,27 @@ fn mcp_server_elicitation_response_from_client_result(
 
 async fn on_request_permissions_response(
     pending_response: PendingRequestPermissionsResponse,
-    conversation: Arc<CodexThread>,
     thread_state: Arc<Mutex<ThreadState>>,
 ) {
     let PendingRequestPermissionsResponse {
-        call_id,
-        conversation_id,
-        turn_id,
+        reply,
         pending_request_id,
         outgoing,
         receiver,
         request_permissions_guard,
     } = pending_response;
-    let response = receiver.await;
-    resolve_server_request_on_thread_listener(&thread_state, pending_request_id.clone()).await;
-    drop(request_permissions_guard);
+    let Some(response) = finish_prompt(
+        &outgoing,
+        reply.closed(),
+        pending_request_id.clone(),
+        receiver,
+        &thread_state,
+        request_permissions_guard,
+    )
+    .await
+    else {
+        return;
+    };
     let response = match request_permissions_response_from_client_result(response) {
         Ok(Some(response)) => response,
         Ok(None) => return,
@@ -1833,20 +1862,8 @@ async fn on_request_permissions_response(
         // remain PathUri after crossing the app-server boundary.
         Err(err) => {
             let message = format!("failed to localize granted filesystem paths: {err}");
-            handle_error_notification(
-                conversation_id,
-                &turn_id,
-                TurnError {
-                    misalignment: None,
-                    message,
-                    codex_error_info: None,
-                    additional_details: None,
-                },
-                &outgoing,
-                &thread_state,
-            )
-            .await;
-            if let Err(err) = conversation.submit(Op::Interrupt).await {
+            outgoing.withdraw_prompt(&pending_request_id).await;
+            if let Err(err) = reply.invalid_paths(message).await {
                 error!("failed to interrupt turn after invalid permission paths: {err}");
             }
             return;
@@ -1854,21 +1871,13 @@ async fn on_request_permissions_response(
     };
     outgoing.track_effective_permissions_approval_response(pending_request_id, response.clone());
 
-    if let Err(err) = conversation
-        .submit(Op::RequestPermissionsResponse {
-            id: call_id,
-            response,
-        })
-        .await
-    {
+    if let Err(err) = reply.send(response).await {
         error!("failed to submit RequestPermissionsResponse: {err}");
     }
 }
 
 struct PendingRequestPermissionsResponse {
-    call_id: String,
-    conversation_id: ThreadId,
-    turn_id: String,
+    reply: codex_core::ReplyTo<CoreRequestPermissionsResponse>,
     pending_request_id: RequestId,
     outgoing: ThreadScopedOutgoingMessageSender,
     receiver: oneshot::Receiver<ClientRequestResult>,
@@ -1882,7 +1891,7 @@ fn request_permissions_response_from_client_result(
         Ok(Ok(value)) => value,
         Ok(Err(err)) if is_turn_transition_server_request_error(&err) => return Ok(None),
         Ok(Err(err)) => {
-            error!("request failed with client error: {err:?}");
+            error!(code = err.code, "client rejected permission request");
             return Ok(Some(CoreRequestPermissionsResponse {
                 permissions: Default::default(),
                 scope: CorePermissionGrantScope::Turn,
@@ -1900,8 +1909,8 @@ fn request_permissions_response_from_client_result(
     };
 
     let response = serde_json::from_value::<PermissionsRequestApprovalResponse>(value)
-        .unwrap_or_else(|err| {
-            error!("failed to deserialize PermissionsRequestApprovalResponse: {err}");
+        .unwrap_or_else(|_| {
+            error!("failed to deserialize PermissionsRequestApprovalResponse");
             PermissionsRequestApprovalResponse {
                 permissions: V2GrantedPermissionProfile::default(),
                 scope: codex_app_server_protocol::PermissionGrantScope::Turn,
@@ -3026,6 +3035,7 @@ mod tests {
 
     #[tokio::test]
     async fn turn_started_omits_active_snapshot_items() -> Result<()> {
+        let client_turn_id = "caller:thread/turn-1";
         let codex_home = TempDir::new()?;
         let config = load_default_config_for_test(&codex_home).await;
         let thread_manager = Arc::new(
@@ -3051,7 +3061,7 @@ mod tests {
                 &EventMsg::TurnStarted(codex_protocol::protocol::TurnStartedEvent {
                     turn_attribution: None,
                     turn_id: "turn-1".to_string(),
-                    client_turn_id: None,
+                    client_turn_id: Some(client_turn_id.to_string()),
                     root_turn_id: None,
                     trace_id: None,
                     started_at: Some(42),
@@ -3089,7 +3099,7 @@ mod tests {
                 msg: EventMsg::TurnStarted(codex_protocol::protocol::TurnStartedEvent {
                     turn_attribution: None,
                     turn_id: "turn-1".to_string(),
-                    client_turn_id: None,
+                    client_turn_id: Some(client_turn_id.to_string()),
                     root_turn_id: None,
                     trace_id: None,
                     started_at: Some(42),
@@ -3110,6 +3120,7 @@ mod tests {
         match msg {
             ServerNotification::TurnStarted(n) => {
                 assert_eq!(n.turn.id, "turn-1");
+                assert_eq!(n.turn.client_turn_id.as_deref(), Some(client_turn_id));
                 assert_eq!(n.turn.items_view, TurnItemsView::NotLoaded);
                 assert!(n.turn.items.is_empty());
             }
@@ -3351,6 +3362,7 @@ mod tests {
     async fn test_handle_turn_complete_emits_completed_without_error() -> Result<()> {
         let conversation_id = ThreadId::new();
         let event_turn_id = "complete1".to_string();
+        let client_turn_id = "caller:completed";
         let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
         let outgoing = Arc::new(OutgoingMessageSender::new(
             tx,
@@ -3373,7 +3385,10 @@ mod tests {
             &thread_state,
         )
         .await;
-        let event = turn_complete_event(&event_turn_id);
+        let event = TurnCompleteEvent {
+            client_turn_id: Some(client_turn_id.to_string()),
+            ..turn_complete_event(&event_turn_id)
+        };
         {
             let mut state = thread_state.lock().await;
             state.track_current_turn_event(
@@ -3381,7 +3396,7 @@ mod tests {
                 &EventMsg::TurnStarted(codex_protocol::protocol::TurnStartedEvent {
                     turn_attribution: None,
                     turn_id: event_turn_id.clone(),
-                    client_turn_id: None,
+                    client_turn_id: Some(client_turn_id.to_string()),
                     root_turn_id: None,
                     trace_id: None,
                     started_at: Some(42),
@@ -3452,6 +3467,7 @@ mod tests {
         match msg {
             ServerNotification::TurnCompleted(n) => {
                 assert_eq!(n.turn.id, event_turn_id);
+                assert_eq!(n.turn.client_turn_id.as_deref(), Some(client_turn_id));
                 assert_eq!(n.turn.status, TurnStatus::Completed);
                 assert_eq!(n.turn.items_view, TurnItemsView::Summary);
                 assert!(matches!(
@@ -3474,6 +3490,7 @@ mod tests {
     async fn test_handle_turn_interrupted_emits_interrupted_without_error() -> Result<()> {
         let conversation_id = ThreadId::new();
         let event_turn_id = "interrupt1".to_string();
+        let client_turn_id = "caller:interrupted";
         let thread_state = new_thread_state();
         thread_state
             .lock()
@@ -3506,6 +3523,7 @@ mod tests {
             event_turn_id.clone(),
             TurnAbortedEvent {
                 root_turn_id: Some("root-a".to_string()),
+                client_turn_id: Some(client_turn_id.to_string()),
                 ..turn_aborted_event(&event_turn_id)
             },
             &outgoing,
@@ -3517,6 +3535,7 @@ mod tests {
         match msg {
             ServerNotification::TurnCompleted(n) => {
                 assert_eq!(n.turn.id, event_turn_id);
+                assert_eq!(n.turn.client_turn_id.as_deref(), Some(client_turn_id));
                 assert_eq!(n.turn.root_turn_id.as_deref(), Some("root-a"));
                 assert_eq!(n.turn.status, TurnStatus::Interrupted);
                 assert_eq!(n.turn.error, None);
