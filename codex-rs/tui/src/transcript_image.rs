@@ -65,18 +65,6 @@ pub(crate) struct TranscriptImage {
     pub(crate) cell_height: u32,
 }
 
-pub(crate) fn terminal_cell_size() -> Option<(u32, u32)> {
-    crossterm::terminal::window_size()
-        .ok()
-        .filter(|size| size.columns > 0 && size.rows > 0 && size.width > 0 && size.height > 0)
-        .map(|size| {
-            (
-                u32::from(size.width / size.columns).max(1),
-                u32::from(size.height / size.rows).max(1),
-            )
-        })
-}
-
 /// Generated output is larger than an image shown as a tool detail.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PreviewKind {
@@ -116,7 +104,7 @@ impl PreparedImage {
         Self::fit_for_cells(&source, columns, protocol, kind, cell_size)
     }
 
-    fn fit_for_cells(
+    pub(crate) fn fit_for_cells(
         preview: &Preview,
         columns: u16,
         protocol: ImageProtocol,

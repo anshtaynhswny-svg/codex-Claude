@@ -156,7 +156,10 @@ async fn daybreak_refusal_offers_enable_for_the_next_turn() {
     model.model = "gpt-5.6-sol".into();
     model.available_access_programs = Some(codex_protocol::openai_models::ModelAccessPrograms {
         daybreak_availability: Default::default(),
-        cyber: vec![codex_protocol::turn_input::CyberAccessProgram::DaybreakBlue],
+        cyber: vec![
+            codex_protocol::turn_input::CyberAccessProgram::Standard,
+            codex_protocol::turn_input::CyberAccessProgram::DaybreakBlue,
+        ],
     });
     set_test_model_catalog(&mut chat, vec![model]);
 
@@ -261,7 +264,10 @@ async fn daybreak_refusal_offers_enable_for_the_next_turn() {
     daybreak.model = "gpt-5.6-sol".into();
     daybreak.available_access_programs = Some(codex_protocol::openai_models::ModelAccessPrograms {
         daybreak_availability: Default::default(),
-        cyber: vec![codex_protocol::turn_input::CyberAccessProgram::DaybreakBlue],
+        cyber: vec![
+            codex_protocol::turn_input::CyberAccessProgram::Standard,
+            codex_protocol::turn_input::CyberAccessProgram::DaybreakBlue,
+        ],
     });
     set_test_model_catalog(&mut chat, vec![daybreak.clone()]);
     chat.set_model("gpt-5.6-sol");
@@ -2708,13 +2714,11 @@ async fn request_user_input_interrupt_pauses_active_goal_turn() {
     ] {
         let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
         let thread_id = start_active_goal_turn(&mut chat);
-        chat.handle_request_user_input_now(ToolRequestUserInputParams {
-            thread_id: thread_id.to_string(),
-            item_id: "call-1".to_string(),
-            turn_id: "turn-1".to_string(),
+        chat.handle_request_user_input_now(crate::bottom_pane::UserInputRequest {
+            request_id: codex_app_server_protocol::RequestId::String("call-1".to_string()),
+            thread_id,
             questions: Vec::new(),
             is_blocking: true,
-            auto_resolution_ms: None,
         });
 
         chat.handle_key_event(key_event);

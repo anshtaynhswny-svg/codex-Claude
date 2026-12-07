@@ -1030,6 +1030,9 @@
             "default_mode_request_user_input": {
               "type": "boolean"
             },
+            "defer_async_user_messaging": {
+              "type": "boolean"
+            },
             "defer_environment_context": {
               "type": "boolean"
             },
@@ -1153,6 +1156,9 @@
             "guardianv3": {
               "$ref": "#/definitions/FeatureToml_for_GuardianV3ConfigToml"
             },
+            "hide_model_catalog_in_context": {
+              "type": "boolean"
+            },
             "hooks": {
               "type": "boolean"
             },
@@ -1256,6 +1262,9 @@
               "type": "boolean"
             },
             "model_catalog_in_context": {
+              "type": "boolean"
+            },
+            "model_catalog_lookup": {
               "type": "boolean"
             },
             "multi_agent": {
@@ -8573,6 +8582,9 @@
         "default_mode_request_user_input": {
           "type": "boolean"
         },
+        "defer_async_user_messaging": {
+          "type": "boolean"
+        },
         "defer_environment_context": {
           "type": "boolean"
         },
@@ -8696,6 +8708,9 @@
         "guardianv3": {
           "$ref": "#/definitions/FeatureToml_for_GuardianV3ConfigToml"
         },
+        "hide_model_catalog_in_context": {
+          "type": "boolean"
+        },
         "hooks": {
           "type": "boolean"
         },
@@ -8799,6 +8814,9 @@
           "type": "boolean"
         },
         "model_catalog_in_context": {
+          "type": "boolean"
+        },
+        "model_catalog_lookup": {
           "type": "boolean"
         },
         "multi_agent": {

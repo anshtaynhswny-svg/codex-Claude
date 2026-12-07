@@ -59,6 +59,9 @@ pub(crate) struct TextLayout {
     pub(super) image_left_aligned: bool,
     pub(super) has_markdown_images: bool,
     inline_images: Vec<images::InlineImage>,
+    // Embedded images occupy presentation rows. Their distance from the end
+    // stays fixed when a leading separator or disclosure is inserted.
+    pub(crate) embedded_images: Vec<(usize, u16, Arc<crate::transcript_image::TranscriptImage>)>,
     logical: Vec<LogicalLine>,
     text: String,
     rows: Vec<TextRow>,
@@ -705,12 +708,10 @@ impl TextLayout {
     pub(super) fn visible_image(
         &self,
     ) -> Option<&std::sync::Arc<crate::transcript_image::TranscriptImage>> {
-        self.image.as_ref().filter(|image| {
-            image.columns + 2 <= self.width
-                && (image.protocol != crate::pets::ImageProtocol::Sixel
-                    || crate::transcript_image::terminal_cell_size()
-                        == Some((image.cell_width, image.cell_height)))
-        })
+        // LayoutCache drops these layouts when the frame's cell size changes.
+        self.image
+            .as_ref()
+            .filter(|image| image.columns + 2 <= self.width)
     }
 
     /// A control label is visible activity even when its selectable source is empty.
@@ -1146,6 +1147,7 @@ impl TextLayout {
             image_left_aligned: false,
             has_markdown_images: false,
             inline_images: Vec::new(),
+            embedded_images: Vec::new(),
             logical,
             text,
             mapping_bytes: rows

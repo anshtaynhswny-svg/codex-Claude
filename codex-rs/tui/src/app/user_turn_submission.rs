@@ -60,17 +60,7 @@ pub(super) async fn try_submit_user_turn(
     };
     let original_active = app.active_turn_id_for_thread(thread_id).await;
     let mut active = original_active.clone();
-    let preflight = |model: &str| {
-        let enabled = app.chat_widget.daybreak_enabled
-            && !app.chat_widget.side_conversation_active()
-            && !app.threads.side_threads.contains_key(&thread_id);
-        crate::daybreak::program_for_turn(
-            app.chat_widget.model_catalog().models(),
-            model,
-            app.chat_widget.daybreak_account_eligible(),
-            enabled,
-        )
-    };
+    let preflight = |model: &str| app.daybreak_program_for_turn(thread_id, model);
     let start_settings = || turn_start_settings(app, thread_id, op);
     let result = app_server
         .submit_user_message(
@@ -164,6 +154,25 @@ pub(super) async fn try_submit_user_turn(
                 .restore_rejected_user_message(client_user_message_id, message);
         }
         Err(UserMessageSubmissionFailure::Rejected(error)) => {
+            if app
+                .chat_widget
+                .is_pending_startup_prompt(client_user_message_id)
+                && app_server.thread_params_mode() == crate::ThreadParamsMode::Cloud
+                && matches!(error.downcast_ref::<codex_app_server_client::TypedRequestError>(),
+                    Some(codex_app_server_client::TypedRequestError::Server { source, .. })
+                        if source.data.as_ref().and_then(serde_json::Value::as_str) == Some("missingReplyAttachment"))
+            {
+                app.drain_ready_cloud_events(app_server).await;
+                let recovering = app.reconnect.cloud_resume.as_ref().is_some_and(|attempt| {
+                    attempt.thread_id == thread_id && attempt.backend_id == app_server.backend_id()
+                });
+                if app
+                    .chat_widget
+                    .requeue_startup_prompt(client_user_message_id, op, recovering)
+                {
+                    return Ok(true);
+                }
+            }
             if error
                 .downcast_ref::<UnsupportedLegacyPermissionProfile>()
                 .is_some()
