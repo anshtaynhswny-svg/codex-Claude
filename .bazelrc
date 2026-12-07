@@ -189,8 +189,9 @@ common:ci-windows-cross --local_test_jobs=8
 common:ci-windows-cross --test_env=RUST_TEST_THREADS=1
 # Native Windows CI still covers the PowerShell parser-process tests. The
 # cross-built gnullvm binaries currently hang in those tests when run on the
-# Windows runner. This replaces the Windows skip list, so retain its exclusions.
-common:ci-windows-cross --test_env=CODEX_BAZEL_TEST_SKIP_FILTERS=command_safety::powershell_parser::tests::,suite::code_mode::code_mode_can_call_hidden_dynamic_tools,tests::windows_tests::conpty_ctrl_c_interrupts_powershell_foreground_child
+# Windows runner. The test launchers append _EXTRA to the skip list inherited
+# from ci-windows, so only the cross-specific exclusions belong here.
+common:ci-windows-cross --test_env=CODEX_BAZEL_TEST_SKIP_FILTERS_EXTRA=command_safety::powershell_parser::tests::
 common:ci-windows-cross --platforms=//:windows_x86_64_gnullvm
 common:ci-windows-cross --extra_execution_platforms=//:rbe,//:windows_x86_64_msvc
 common:ci-windows-cross --extra_toolchains=//:windows_gnullvm_tests_on_msvc_host_toolchain

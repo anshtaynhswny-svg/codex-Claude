@@ -1,10 +1,8 @@
 FROM ubuntu:24.04
 
-# TODO(mbolin): Published to docker.io/mbolin491/codex-bazel:latest for
-# initial debugging, but we should publish to a more proper location.
-#
-# docker buildx create --use
-# docker buildx build --platform linux/amd64,linux/arm64 -f .github/workflows/Dockerfile.bazel -t mbolin491/codex-bazel:latest --push .
+# Published to ghcr.io/<owner>/codex-bazel:latest by
+# .github/workflows/rbe-image.yml. After a publish, copy the per-platform
+# digests from the job summary into rbe.bzl.
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
