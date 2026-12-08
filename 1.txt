@@ -1,0 +1,16 @@
+File "F:\DocumentsApp\tools\build_legacy_import.py", line 261, in <module>
+    main()
+    ~~~~^^
+  File "F:\DocumentsApp\tools\build_legacy_import.py", line 252, in main
+    count, ent_count = copy_and_zip(chunk, part_path, main_storage, args.source)
+                       ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\DocumentsApp\tools\build_legacy_import.py", line 189, in copy_and_zip
+    zf.write(src, arcname=arcname)
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\p\AppData\Local\Python\pythoncore-3.14-64\Lib\zipfile\__init__.py", line 1968, in write
+    zinfo = ZipInfo.from_file(filename, arcname,
+                              strict_timestamps=self._strict_timestamps)
+  File "C:\Users\p\AppData\Local\Python\pythoncore-3.14-64\Lib\zipfile\__init__.py", line 631, in from_file
+    st = os.stat(filename)
+FileNotFoundError: [WinError 3] The system cannot find the path specified: 'C:\\Users\\p\\Documents\\������� 2026\\����_������_-������_���_���_-�����_����_����_-�����_���_����_-�����_�������_-_�����_������\\21461��2026_10_19__2026_10_29_�������_2026_����_������_-������_���_���_-�����_����_����_-�����_���_����_-�����_�������_-_�����_������.jpg'
+EXIT_CODE=1
